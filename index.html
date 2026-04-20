@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Mood Recommender</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <!-- Google Fonts: Syne (display) + DM Sans (body) -->
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;700;800&family=DM+Sans:ital,wght@0,300;0,400;0,500;1,300&display=swap" rel="stylesheet"/>
+</head>
+<body>
+
+  <div class="bg-blob blob-1"></div>
+  <div class="bg-blob blob-2"></div>
+  <div class="bg-blob blob-3"></div>
+
+  <div class="container">
+
+    <header class="header">
+      <div class="logo-mark">✦</div>
+      <h1 class="title">How are you feeling?</h1>
+      <p class="subtitle">Describe your mood in a sentence — I'll suggest something just for you.</p>
+    </header>
+
+    <section class="card input-card">
+      <textarea
+        id="moodInput"
+        placeholder="e.g. I feel overwhelmed with work today, or I'm really happy and excited..."
+        rows="3"
+      ></textarea>
+      <button id="analyzeBtn" onclick="analyzeMood()">
+        <span class="btn-text">Analyse My Mood</span>
+        <span class="btn-icon">→</span>
+      </button>
+    </section>
+
+    <section class="card result-card" id="resultCard">
+      <div class="result-top">
+        <div class="mood-badge" id="moodBadge">
+          <span class="mood-emoji" id="moodEmoji">😊</span>
+          <span class="mood-label" id="moodLabel">Happy</span>
+        </div>
+        <p class="mood-caption">Detected mood</p>
+      </div>
+      <div class="divider"></div>
+      <div class="activity-block">
+        <p class="activity-eyebrow">✦ Suggested for you</p>
+        <p class="activity-text" id="activityText">Loading...</p>
+      </div>
+    </section>
+ 
+    <p class="error-msg" id="errorMsg"></p>
+    
+    <section class="history-section">
+      <button class="history-toggle" onclick="toggleHistory()">
+        <span id="historyToggleText">Show Recent History</span>
+        <span class="toggle-arrow" id="toggleArrow">↓</span>
+      </button>
+
+      <div class="history-panel" id="historyPanel">
+        <div class="history-loading" id="historyLoading">Loading history...</div>
+        <table class="history-table" id="historyTable">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Time</th>
+              <th>Mood</th>
+              <th>Activity</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+        <p class="no-history" id="noHistory" style="display:none;">No history yet. Analyse your first mood above!</p>
+      </div>
+    </section>
+
+  </div><!-- /container -->
+
+  <script>
+    
+    const MOOD_META = {
+      Happy:   { emoji: "😊", color: "#f0c040" },
+      Sad:     { emoji: "🌧️", color: "#6baed6" },
+      Neutral: { emoji: "😐", color: "#a0a0b0" },
+      Angry:   { emoji: "🔥", color: "#e05c40" },
+      Stressed:{ emoji: "😰", color: "#9e7fd4" },
+    };
+
+    let historyOpen = false;
+
+    async function analyzeMood() {
+      const input = document.getElementById("moodInput").value.trim();
+      const btn   = document.getElementById("analyzeBtn");
+      const errorMsg = document.getElementById("errorMsg");
+
+      // Clear previous error
+      errorMsg.textContent = "";
+
+      if (!input) {
+        errorMsg.textContent = "⚠️  Please type how you're feeling first.";
+        shakeElement(document.querySelector(".input-card"));
+        return;
+      }
+
+      // Show loading state
+      btn.disabled = true;
+      btn.querySelector(".btn-text").textContent = "Analysing...";
+
+      try {
+        const response = await fetch("/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: input }),
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          errorMsg.textContent = "⚠️  " + (data.error || "Something went wrong.");
+          return;
+        }
+
+        // Display results
+        showResult(data.mood, data.activity);
+
+      } catch (err) {
+        errorMsg.textContent = "⚠️  Could not connect to the server.";
+      } finally {
+        btn.disabled = false;
+        btn.querySelector(".btn-text").textContent = "Analyse My Mood";
+      }
+    }
+
+    function showResult(mood, activity) {
+      const meta     = MOOD_META[mood] || { emoji: "🤔", color: "#888" };
+      const card     = document.getElementById("resultCard");
+      const badge    = document.getElementById("moodBadge");
+
+      document.getElementById("moodEmoji").textContent   = meta.emoji;
+      document.getElementById("moodLabel").textContent   = mood;
+      document.getElementById("activityText").textContent = activity;
+
+      // Apply mood colour accent
+      badge.style.background = meta.color + "22"; // transparent fill
+      badge.style.borderColor = meta.color;
+      document.getElementById("moodEmoji").style.filter = "drop-shadow(0 0 6px " + meta.color + "88)";
+
+      // Animate card in
+      card.classList.remove("visible");
+      void card.offsetWidth; // reflow trick to restart animation
+      card.classList.add("visible");
+    }
+
+    async function toggleHistory() {
+      historyOpen = !historyOpen;
+      const panel      = document.getElementById("historyPanel");
+      const toggleText = document.getElementById("historyToggleText");
+      const arrow      = document.getElementById("toggleArrow");
+
+      if (historyOpen) {
+        panel.classList.add("open");
+        toggleText.textContent = "Hide History";
+        arrow.textContent = "↑";
+        await loadHistory();
+      } else {
+        panel.classList.remove("open");
+        toggleText.textContent = "Show Recent History";
+        arrow.textContent = "↓";
+      }
+    }
+
+    async function loadHistory() {
+      document.getElementById("historyLoading").style.display = "block";
+      document.getElementById("historyTable").style.display  = "none";
+      document.getElementById("noHistory").style.display     = "none";
+
+      try {
+        const res  = await fetch("/history");
+        const data = await res.json();
+        const rows = data.history;
+
+        document.getElementById("historyLoading").style.display = "none";
+
+        if (!rows || rows.length === 0) {
+          document.getElementById("noHistory").style.display = "block";
+          return;
+        }
+
+        const tbody = document.getElementById("historyBody");
+        tbody.innerHTML = "";
+
+        rows.forEach(row => {
+          const meta = MOOD_META[row.Mood] || { emoji: "🤔" };
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td>${row.Date}</td>
+            <td>${row.Time}</td>
+            <td><span class="hist-mood">${meta.emoji} ${row.Mood}</span></td>
+            <td class="hist-activity">${row.Activity}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+
+        document.getElementById("historyTable").style.display = "table";
+
+      } catch (e) {
+        document.getElementById("historyLoading").textContent = "Could not load history.";
+      }
+    }
+
+    function shakeElement(el) {
+      el.classList.add("shake");
+      setTimeout(() => el.classList.remove("shake"), 500);
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+      document.getElementById("moodInput").addEventListener("keydown", e => {
+        if (e.key === "Enter" && e.ctrlKey) analyzeMood();
+      });
+    });
+  </script>
+
+</body>
+</html>
